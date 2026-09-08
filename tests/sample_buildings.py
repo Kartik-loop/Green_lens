@@ -1,0 +1,106 @@
+from pipeline.models import BuildingAnalysis
+
+# Each sample represents a realistic Indian building scenario
+SAMPLE_BUILDINGS: list[dict] = [
+    {
+        "name": "Old Delhi Heritage Residential",
+        "city": "Delhi",
+        "building_type": "Residential",
+        "analysis": BuildingAnalysis(
+            roof_type="flat",
+            facade_material="crumbling lime plaster over brick",
+            estimated_orientation="East-West",
+            visible_issues=[
+                "Severely cracked and peeling exterior plaster",
+                "No thermal insulation visible on walls or roof",
+                "Single-pane wooden windows with poor sealing",
+                "Exposed water tanks on roof with no shading",
+                "No rainwater harvesting despite flat roof",
+            ],
+            green_potential_score=35,
+            building_age_estimate="50-80 years",
+            climate_zone="Composite",
+        ),
+    },
+    {
+        "name": "Bangalore IT Park Commercial",
+        "city": "Bangalore",
+        "building_type": "Commercial",
+        "analysis": BuildingAnalysis(
+            roof_type="flat",
+            facade_material="double-glazed glass curtain wall with aluminum framing",
+            estimated_orientation="North-South",
+            visible_issues=[
+                "Large glass facade causing significant solar heat gain",
+                "Rooftop dominated by HVAC units with no solar panels",
+                "Extensive asphalt parking lot creating heat island effect",
+                "No visible shading devices or external louvers",
+                "High-intensity artificial lighting visible through glass",
+            ],
+            green_potential_score=45,
+            building_age_estimate="5-10 years",
+            climate_zone="Warm-Humid",
+        ),
+    },
+    {
+        "name": "Jaipur Government School",
+        "city": "Jaipur",
+        "building_type": "Institutional",
+        "analysis": BuildingAnalysis(
+            roof_type="sloped",
+            facade_material="sandstone and painted brick masonry",
+            estimated_orientation="North-South",
+            visible_issues=[
+                "Clay tile roof with no under-deck insulation",
+                "Large courtyard with no shade trees or canopy",
+                "No rainwater harvesting despite large roof catchment area",
+                "Windows lack shading overhangs on south and west faces",
+                "Outdated fluorescent tube lighting visible in classrooms",
+            ],
+            green_potential_score=50,
+            building_age_estimate="20-30 years",
+            climate_zone="Hot-Dry",
+        ),
+    },
+    {
+        "name": "Chennai Industrial Warehouse",
+        "city": "Chennai",
+        "building_type": "Industrial",
+        "analysis": BuildingAnalysis(
+            roof_type="sloped",
+            facade_material="corrugated galvanized iron (GI) sheet walls",
+            estimated_orientation="East-West",
+            visible_issues=[
+                "Metal roof and walls with no insulation — extreme heat gain",
+                "Poor natural ventilation — few openings, no ridge vents",
+                "No skylights for daylighting in the interior",
+                "Stormwater drains directly to public drains, no harvesting",
+                "Diesel generator backup suggests unreliable grid connection",
+            ],
+            green_potential_score=25,
+            building_age_estimate="15-25 years",
+            climate_zone="Warm-Humid",
+        ),
+    },
+    {
+        "name": "Mumbai Mixed-Use High-Rise",
+        "city": "Mumbai",
+        "building_type": "Mixed Use",
+        "analysis": BuildingAnalysis(
+            roof_type="flat",
+            facade_material="reinforced concrete frame with painted plaster and partial glass",
+            estimated_orientation="North-South",
+            visible_issues=[
+                "No solar panels despite large flat rooftop area",
+                "Single-glazed windows on west-facing units causing heat gain",
+                "Central AC system appears oversized — visible large condensing units",
+                "No visible green spaces or vertical gardens on facade",
+                "Water staining suggests poor waterproofing on exterior walls",
+                "Common area lighting appears to run 24/7",
+            ],
+            green_potential_score=40,
+            building_age_estimate="10-15 years",
+            climate_zone="Warm-Humid",
+        ),
+    },
+]

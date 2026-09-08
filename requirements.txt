@@ -1,3 +1,5 @@
 streamlit
-google-generativeai
+google-genai
 pillow
+pydantic>=2.0
+plotly

@@ -1,44 +1,77 @@
-# 🌱 GreenLens — AI Green Building Retrofit Advisor
+# 🌿 GreenLens — AI-Powered Green Building Retrofit Advisor
 
-## 📌 Overview
+An intelligent, multi-agent pipeline that analyzes building photographs and generates GRIHA/IGBC-aligned retrofit recommendations with cost-benefit estimates. Built with **Gemini 2.5 Flash** and deployed via **Streamlit**.
 
-GreenLens is a Streamlit web app that analyzes a photo of a building's facade or rooftop and returns structured, actionable retrofit recommendations aligned with **GRIHA** (Green Rating for Integrated Habitat Assessment) and **IGBC** standards — India's two major green building certification frameworks.
+## 🎯 What It Does
 
-You upload a photo, tell it the city and building type, and it returns a green-potential score, a list of prioritized retrofit recommendations (solar, insulation, rainwater harvesting, ventilation, lighting, etc.), and climate-specific guidance for that location.
+Upload a photo of any Indian building, specify the city and building type, and GreenLens will:
 
-**Live demo:** https://greenlens-c45csrsejjp4vkxnth6ady.streamlit.app/
+1. **Analyze** the building's physical characteristics from the photo
+2. **Match** findings to specific GRIHA and IGBC certification criteria
+3. **Recommend** prioritized retrofits with cost estimates and payback periods
 
-## 🧠 How it works
+---
 
-1. User uploads a building photo (JPG/PNG/WebP) and enters city + building type.
-2. The image is base64-encoded and sent to **Gemini 2.5 Flash** (`gemini-2.5-flash`) via the `google-generativeai` SDK, along with a system prompt that forces the model to act as a GRIHA/IGBC-aligned green building consultant.
-3. The prompt constrains Gemini to return **only valid JSON** in a fixed schema (roof type, facade material, visible issues, green potential score, a list of prioritized retrofit recommendations, climate considerations, summary).
-4. The raw model response is run through `extract_json_payload()`, which strips markdown code fences or stray text around the JSON before parsing — because LLMs don't always return clean JSON even when told to.
-5. `normalize_result()` then defensively coerces every field (missing keys, wrong types, out-of-range scores) into safe defaults so a malformed model response never crashes the UI.
-6. Results are cached in `st.session_state` keyed by a SHA-256 hash of the image bytes + city + building type, so re-rendering the same input doesn't trigger a duplicate API call.
-7. The Gemini client itself is wrapped in `@st.cache_resource` so it's only initialized once per session, not on every rerun.
+## 🏗️ Architecture
 
-## 🏗️ Tech stack
+```mermaid
+flowchart LR
+    subgraph Input
+        A[📷 Building Photo] --> P
+        B[🏙️ City + Type] --> P
+    end
 
-- **Python 3**
-- **Streamlit** — UI and app framework
-- **Google Generative AI SDK** (`google-generativeai`) — Gemini 2.5 Flash for vision + reasoning
-- **Pillow** — image handling/preview
-- Custom CSS injected via `st.markdown` for a fully custom dark, editorial-style UI (Streamlit's default theming is overridden almost entirely)
+    subgraph Pipeline["Three-Stage Pipeline"]
+        direction TB
+        P[Gemini 2.5 Flash] --> S1
+        S1["🔍 Stage 1: Analyzer<br/><i>Visual building analysis</i>"] --> S2
+        S2["📋 Stage 2: Standards Matcher<br/><i>GRIHA/IGBC gap analysis</i>"] --> S3
+        S3["💡 Stage 3: Recommender<br/><i>Costed retrofit recommendations</i>"]
+    end
 
-## 📂 Project structure
+    subgraph Output
+        S3 --> R1[📊 Retrofit Cards]
+        S3 --> R2[💰 Cost-Benefit Table]
+        S3 --> R3[📈 Savings Chart]
+        S2 --> R4[📋 Standards Gaps]
+    end
 
+    style S1 fill:#1a3a1a,stroke:#6ad26a,color:#edf4ed
+    style S2 fill:#1a2a3a,stroke:#5471c7,color:#edf4ed
+    style S3 fill:#3a2a1a,stroke:#d0a04f,color:#edf4ed
 ```
-Green_lens/
-├── app.py              # entire application: UI, prompt, API call, parsing, rendering
-├── requirements.txt
-├── .gitignore
-└── README.md
-```
 
-Everything currently lives in a single `app.py`. There's no separate `model/` or `utils/` — the "model" is a hosted Gemini API call, not a locally trained classifier.
+### Data Flow
 
-## ⚙️ Installation & setup
+| Stage | Input | Model Call | Output | Validation |
+|-------|-------|-----------|--------|------------|
+| **Analyzer** | Photo + city + type | Gemini (multimodal) | `BuildingAnalysis` | Pydantic v2 |
+| **Standards Matcher** | `BuildingAnalysis` | Gemini (text) | `StandardsMatch` | Pydantic v2 (≥3 criteria) |
+| **Recommender** | Analysis + Standards | Gemini (text) | `RecommenderOutput` | Pydantic v2 (≥1 recommendation) |
+
+### Key Design Decisions
+
+- **Pydantic v2 structured output** — every Gemini response is validated against strict schemas; malformed JSON triggers automatic retries
+- **Exponential backoff retries** (3 attempts) — handles rate limits (429), timeouts, and transient API failures
+- **JSON response mode** — Gemini is configured with `response_mime_type: application/json` and the Pydantic model's JSON schema
+- **Specific GRIHA/IGBC criteria** — prompts reference real criterion numbers (e.g., "GRIHA Criterion 8: Renewable Energy Utilization") instead of generic placeholders
+
+---
+
+## 🛠️ Tech Stack
+
+| Component | Technology |
+|-----------|------------|
+| **AI Model** | Gemini 2.5 Flash (`google-genai` SDK) |
+| **Frontend** | Streamlit |
+| **Validation** | Pydantic v2 |
+| **Charts** | Plotly |
+| **Standards** | GRIHA v2019, IGBC Green New Buildings v3.0 |
+| **Language** | Python 3.11+ |
+
+---
+
+## ⚙️ Setup & Installation
 
 ### 1. Clone the repository
 
@@ -55,7 +88,7 @@ pip install -r requirements.txt
 
 ### 3. Add your Gemini API key
 
-Create `.streamlit/secrets.toml` in the project root:
+Create `.streamlit/secrets.toml`:
 
 ```toml
 GEMINI_API_KEY = "your-api-key-here"
@@ -69,15 +102,79 @@ Get a key from [Google AI Studio](https://aistudio.google.com/apikey).
 streamlit run app.py
 ```
 
-## 🔑 Design decisions worth knowing
+---
 
-- **Strict JSON-schema prompting** rather than free-text generation, so the UI can render structured cards/scores instead of parsing prose.
-- **Defensive parsing** (`extract_json_payload`, `normalize_result`) exists because Gemini occasionally wraps JSON in markdown fences or adds stray text — the app has to handle that gracefully rather than crash.
-- **Hash-based caching** avoids re-billing an API call for an image/city/type combination the user has already analyzed in the same session.
-- **No persistent database** — analysis results only live in `st.session_state` for the current session; nothing is stored server-side.
+## 🧪 Testing
 
-## 🚧 Known limitations
+```bash
+# Unit tests (no API key needed)
+python -m pytest tests/test_models.py -v
 
-- Single-session state only — no history across visits.
-- No automated tests yet.
-- No local/offline fallback if the Gemini API is unavailable.
+# Integration tests (requires GEMINI_API_KEY)
+GEMINI_API_KEY=<key> python -m pytest tests/test_pipeline.py -v -m integration
+```
+
+**Test coverage:**
+- 20 unit tests for Pydantic model validation
+- 5 integration test scenarios covering Standards Matcher and Recommender
+- 5 realistic sample building descriptions (Delhi, Bangalore, Jaipur, Chennai, Mumbai)
+
+---
+
+## 📂 Project Structure
+
+```
+greenlens/
+├── app.py                          # Streamlit UI
+├── pipeline/
+│   ├── __init__.py                 # Package exports
+│   ├── models.py                   # Pydantic models for all 3 stages
+│   ├── prompts.py                  # Stage-specific prompts with GRIHA/IGBC
+│   ├── gemini_client.py            # Retry-enabled Gemini wrapper
+│   ├── analyzer.py                 # Stage 1: Visual building analysis
+│   ├── standards_matcher.py        # Stage 2: GRIHA/IGBC gap analysis
+│   └── recommender.py             # Stage 3: Costed recommendations
+├── tests/
+│   ├── test_models.py              # Unit tests for Pydantic models
+│   ├── test_pipeline.py            # Integration tests (API calls)
+│   └── sample_buildings.py         # 5 realistic test scenarios
+├── requirements.txt
+├── pytest.ini
+├── .streamlit/
+│   └── secrets.toml                # API key (git-ignored)
+└── README.md
+```
+
+---
+
+## 🌍 Standards Referenced
+
+### GRIHA v2019
+- Criterion 3: Design to Mitigate UHIE
+- Criterion 7: Energy Optimization (envelope, HVAC, lighting)
+- Criterion 8: Renewable Energy Utilization
+- Criterion 10: Visual Comfort (daylighting)
+- Criterion 11: Thermal and Acoustic Comfort
+- Criterion 12: Indoor Air Quality
+- Criterion 13: Water Demand Reduction
+- Criterion 15: Rainwater Management
+- Criterion 19: Utilization of Alternative Materials
+
+### IGBC Green New Buildings v3.0
+- SSP Credits 6-7: Heat Island Reduction
+- WC Credits 1-5: Water Conservation & Rainwater Harvesting
+- EE Credits 1-5: Energy Efficiency & Renewables
+- BMR Credits 1, 4: Sustainable Building Materials
+- IEQ Credits 1-5: Indoor Environmental Quality
+
+---
+
+## 🚀 Live Demo
+
+[greenlens-c45csrsejjp4vkxnth6ady.streamlit.app](https://greenlens-c45csrsejjp4vkxnth6ady.streamlit.app/)
+
+---
+
+## 📝 License
+
+This project is for educational and demonstration purposes.

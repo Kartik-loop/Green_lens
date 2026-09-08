@@ -1,22 +1,43 @@
+"""GreenLens — AI-powered green building retrofit advisor.
+
+Three-stage pipeline:
+  1. Analyzer         → visual building analysis from photo
+  2. Standards Matcher → maps findings to GRIHA/IGBC criteria
+  3. Recommender      → prioritised retrofit recommendations with cost-benefit
+
+Deployed via Streamlit • Powered by Gemini 2.5 Flash
+"""
 from __future__ import annotations
 
-import base64
 import hashlib
 import html
 import io
-import json
-import re
-from textwrap import dedent
 from statistics import mean
 from typing import Any
 
-import google.generativeai as genai
+import plotly.graph_objects as go
 import streamlit as st
 from PIL import Image
 
+from pipeline import (
+    BuildingAnalysis,
+    GeminiClient,
+    PipelineError,
+    PipelineResult,
+    RecommenderOutput,
+    RetrofitRecommendation,
+    StandardsMatch,
+    run_analyzer,
+    run_recommender,
+    run_standards_matcher,
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# App configuration
+# ─────────────────────────────────────────────────────────────────────────────
+
 APP_TITLE = "GreenLens"
 MODEL_NAME = "gemini-2.5-flash"
-
 
 st.set_page_config(
     page_title=APP_TITLE,
@@ -25,6 +46,10 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CSS (unchanged from original — the dark-green premium theme)
+# ─────────────────────────────────────────────────────────────────────────────
 
 CSS = """
 <style>
@@ -619,9 +644,15 @@ footer,
     line-height: 1.6;
 }
 
-.gl-debug {
-    margin-top: 12px;
+.gl-disclaimer {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(208, 160, 79, 0.16);
+    background: rgba(208, 160, 79, 0.06);
     color: var(--muted);
+    font-size: 0.82rem;
+    line-height: 1.55;
 }
 
 ::-webkit-scrollbar {
@@ -653,164 +684,26 @@ footer,
 st.markdown(CSS, unsafe_allow_html=True)
 
 
-SYSTEM_PROMPT = """
-You are an expert green building consultant specializing in Indian urban buildings.
-Analyze the uploaded building photograph and provide concise, practical retrofit recommendations
-aligned with GRIHA (Green Rating for Integrated Habitat Assessment) and IGBC standards.
-
-Return only valid JSON, with no markdown and no extra text, in exactly this shape:
-{
-  "building_analysis": {
-    "roof_type": "flat/sloped/mixed/unknown",
-    "facade_material": "observed material",
-    "estimated_orientation": "based on shadows/visible features",
-    "visible_issues": ["list of observed problems"],
-    "green_potential_score": 0
-  },
-  "retrofit_recommendations": [
-    {
-      "category": "Solar/Green Roof/Insulation/Rainwater/Ventilation/Lighting",
-      "recommendation": "specific actionable advice",
-      "griha_igbc_standard": "relevant standard reference",
-      "priority": "High/Medium/Low",
-      "estimated_energy_saving_percent": 0,
-      "implementation_difficulty": "Easy/Moderate/Complex"
-    }
-  ],
-  "climate_considerations": "location-specific advice for Indian climate",
-  "summary": "2-3 sentence executive summary"
-}
-"""
-
+# ─────────────────────────────────────────────────────────────────────────────
+# Helpers
+# ─────────────────────────────────────────────────────────────────────────────
 
 def esc(value: Any) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
-def clean_text(value: Any, default: str = "Unknown") -> str:
-    text = "" if value is None else str(value).strip()
-    return text or default
+def fmt_inr(value: int) -> str:
+    """Format an integer as Indian Rupees with lakh/crore grouping."""
+    if value >= 10_000_000:
+        return f"₹{value / 10_000_000:.1f} Cr"
+    if value >= 100_000:
+        return f"₹{value / 100_000:.1f} L"
+    if value >= 1_000:
+        return f"₹{value / 1_000:.0f}K"
+    return f"₹{value:,}"
 
 
-def coerce_int(value: Any, default: int = 0, min_value: int = 0, max_value: int = 100) -> int:
-    try:
-        number = int(round(float(value)))
-    except (TypeError, ValueError):
-        number = default
-    return max(min(number, max_value), min_value)
-
-
-def safe_items(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    items = []
-    for item in value:
-        text = clean_text(item, default="")
-        if text:
-            items.append(text)
-    return items
-
-
-def extract_json_payload(text: str) -> dict[str, Any]:
-    raw = (text or "").strip()
-    if not raw:
-        raise ValueError("The model returned an empty response.")
-
-    fenced = re.search(r"```(?:json)?\s*(.*?)\s*```", raw, flags=re.IGNORECASE | re.DOTALL)
-    if fenced:
-        raw = fenced.group(1).strip()
-    else:
-        start = raw.find("{")
-        end = raw.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            raw = raw[start : end + 1].strip()
-
-    parsed = json.loads(raw)
-    if not isinstance(parsed, dict):
-        raise ValueError("The model returned JSON, but not an object.")
-    return parsed
-
-
-def normalize_result(payload: dict[str, Any]) -> dict[str, Any]:
-    analysis = payload.get("building_analysis") if isinstance(payload, dict) else {}
-    if not isinstance(analysis, dict):
-        analysis = {}
-
-    recs = payload.get("retrofit_recommendations") if isinstance(payload, dict) else []
-    if not isinstance(recs, list):
-        recs = []
-
-    normalized_recs: list[dict[str, Any]] = []
-    for rec in recs:
-        if not isinstance(rec, dict):
-            continue
-        normalized_recs.append(
-            {
-                "category": clean_text(rec.get("category")),
-                "recommendation": clean_text(rec.get("recommendation"), default="No recommendation provided."),
-                "griha_igbc_standard": clean_text(rec.get("griha_igbc_standard")),
-                "priority": clean_text(rec.get("priority"), default="Low").title(),
-                "estimated_energy_saving_percent": coerce_int(rec.get("estimated_energy_saving_percent")),
-                "implementation_difficulty": clean_text(rec.get("implementation_difficulty"), default="Moderate"),
-            }
-        )
-
-    return {
-        "building_analysis": {
-            "roof_type": clean_text(analysis.get("roof_type")),
-            "facade_material": clean_text(analysis.get("facade_material")),
-            "estimated_orientation": clean_text(analysis.get("estimated_orientation")),
-            "visible_issues": safe_items(analysis.get("visible_issues")),
-            "green_potential_score": coerce_int(analysis.get("green_potential_score")),
-        },
-        "retrofit_recommendations": normalized_recs,
-        "climate_considerations": clean_text(payload.get("climate_considerations"), default="No climate guidance returned."),
-        "summary": clean_text(payload.get("summary"), default="No summary returned."),
-    }
-
-
-@st.cache_resource
-def get_model() -> genai.GenerativeModel:
-    try:
-        api_key = st.secrets["GEMINI_API_KEY"]
-    except Exception as exc:  # pragma: no cover - user-facing runtime guard
-        raise RuntimeError("Missing GEMINI_API_KEY in Streamlit secrets.") from exc
-
-    genai.configure(api_key=api_key)
-    return genai.GenerativeModel(MODEL_NAME)
-
-
-def analyze_building(image_bytes: bytes, mime_type: str, city: str, building_type: str) -> dict[str, Any]:
-    user_prompt = f"""
-Location: {city}, India
-Building Type: {building_type}
-Task: Analyze this building photograph and provide green retrofit recommendations.
-Return valid JSON only.
-"""
-
-    response = get_model().generate_content(
-        [
-            {
-                "role": "user",
-                "parts": [
-                    {"text": SYSTEM_PROMPT.strip() + "\n\n" + user_prompt.strip()},
-                    {
-                        "inline_data": {
-                            "mime_type": mime_type or "image/jpeg",
-                            "data": base64.b64encode(image_bytes).decode("utf-8"),
-                        }
-                    },
-                ],
-            }
-        ],
-        generation_config={"temperature": 0.2},
-    )
-
-    parsed = extract_json_payload(getattr(response, "text", "") or "")
-    return normalize_result(parsed)
-
-
-def input_signature(image_bytes: bytes | None, city: str, building_type: str) -> tuple[str, str, str] | None:
+def input_signature(image_bytes: bytes | None, city: str, building_type: str):
     if not image_bytes or not city.strip():
         return None
     file_id = hashlib.sha256(image_bytes).hexdigest()
@@ -823,6 +716,96 @@ def safe_preview(uploaded_file: Any) -> Image.Image | None:
     except Exception:
         return None
 
+
+def classify_error(error: Exception) -> str:
+    """Return a user-friendly error message based on the exception type."""
+    msg = str(error).lower()
+    if isinstance(error, PipelineError):
+        if error.original_error:
+            inner = type(error.original_error).__name__
+            if "resourceexhausted" in inner.lower() or "429" in msg:
+                return "🕐 High demand right now. Please try again in a moment."
+            if "deadline" in inner.lower() or "timeout" in msg:
+                return "⏱️ Request timed out. Please try again."
+        if "validation" in msg or "json" in msg:
+            return "🔧 The analysis couldn't parse correctly. Try a clearer, well-lit photo."
+    return "❌ The analysis could not be completed. Please try again with a different image."
+
+
+@st.cache_resource
+def get_gemini_client() -> GeminiClient:
+    try:
+        api_key = st.secrets["GEMINI_API_KEY"]
+    except Exception as exc:
+        raise RuntimeError("Missing GEMINI_API_KEY in Streamlit secrets.") from exc
+    return GeminiClient(api_key=api_key, model_name=MODEL_NAME)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Pipeline execution with progress
+# ─────────────────────────────────────────────────────────────────────────────
+
+def run_pipeline(
+    image_bytes: bytes,
+    mime_type: str,
+    city: str,
+    building_type: str,
+    progress_container,
+) -> PipelineResult:
+    """Execute the full three-stage pipeline with progress updates."""
+    client = get_gemini_client()
+
+    # Stage 1: Analyzer
+    with progress_container:
+        st.markdown(
+            '<div class="gl-note">🔍 <strong>Stage 1/3</strong> — Analyzing building features…</div>',
+            unsafe_allow_html=True,
+        )
+    analysis = run_analyzer(
+        client=client,
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        city=city,
+        building_type=building_type,
+    )
+
+    # Stage 2: Standards Matcher
+    with progress_container:
+        st.markdown(
+            '<div class="gl-note">📋 <strong>Stage 2/3</strong> — Matching to GRIHA/IGBC standards…</div>',
+            unsafe_allow_html=True,
+        )
+    standards = run_standards_matcher(
+        client=client,
+        analysis=analysis,
+        city=city,
+        building_type=building_type,
+    )
+
+    # Stage 3: Recommender
+    with progress_container:
+        st.markdown(
+            '<div class="gl-note">💡 <strong>Stage 3/3</strong> — Generating retrofit recommendations…</div>',
+            unsafe_allow_html=True,
+        )
+    recommendations = run_recommender(
+        client=client,
+        analysis=analysis,
+        standards_match=standards,
+        city=city,
+        building_type=building_type,
+    )
+
+    return PipelineResult(
+        building_analysis=analysis,
+        standards_match=standards,
+        recommender_output=recommendations,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Rendering functions
+# ─────────────────────────────────────────────────────────────────────────────
 
 def render_detail(label: str, value: Any, column) -> None:
     with column:
@@ -837,33 +820,163 @@ def render_detail(label: str, value: Any, column) -> None:
         )
 
 
-def render_recommendation_grid(recommendations: list[dict[str, Any]]) -> None:
+def render_recommendation_grid(recommendations: list[RetrofitRecommendation]) -> None:
     cards = []
     for rec in recommendations:
-        priority = clean_text(rec.get("priority"), default="Low").title()
+        priority = rec.priority
         card_class = {"High": "high", "Medium": "medium", "Low": "low"}.get(priority, "low")
         badge_class = {"High": "badge-high", "Medium": "badge-medium", "Low": "badge-low"}.get(priority, "badge-low")
+
+        # Build criteria chips
+        criteria_chips = ""
+        for c in rec.griha_criteria:
+            criteria_chips += f'<span class="gl-chip"><b>GRIHA</b> {esc(c)}</span>'
+        for c in rec.igbc_credits:
+            criteria_chips += f'<span class="gl-chip"><b>IGBC</b> {esc(c)}</span>'
+
         cards.append(
-            dedent(
-                f"""
-                <div class="gl-card {card_class}">
-                  <div class="gl-card-top">
-                    <div class="gl-card-cat">{esc(rec.get("category"))}</div>
-                    <div class="gl-badge {badge_class}">{esc(priority)} Priority</div>
-                  </div>
-                  <div class="gl-card-text">{esc(rec.get("recommendation"))}</div>
-                  <div class="gl-chiprow">
-                    <span class="gl-chip">Saving <b>~{coerce_int(rec.get("estimated_energy_saving_percent"))}%</b></span>
-                    <span class="gl-chip">Effort <b>{esc(rec.get("implementation_difficulty"))}</b></span>
-                    <span class="gl-chip">Reference <b>{esc(rec.get("griha_igbc_standard"))}</b></span>
-                  </div>
-                </div>
-                """
-            ).strip()
+            f"""
+            <div class="gl-card {card_class}">
+              <div class="gl-card-top">
+                <div class="gl-card-cat">{esc(rec.category)}</div>
+                <div class="gl-badge {badge_class}">{esc(priority)} Priority</div>
+              </div>
+              <div class="gl-card-text">{esc(rec.recommendation)}</div>
+              <div class="gl-chiprow">
+                <span class="gl-chip">Saving <b>~{rec.estimated_energy_saving_percent}%</b></span>
+                <span class="gl-chip">Effort <b>{esc(rec.implementation_difficulty)}</b></span>
+                <span class="gl-chip">Cost <b>{fmt_inr(rec.estimated_cost.min_inr)}–{fmt_inr(rec.estimated_cost.max_inr)}</b></span>
+                <span class="gl-chip">Payback <b>{rec.payback_years:.1f} yrs</b></span>
+              </div>
+              <div class="gl-chiprow" style="margin-top: 8px;">
+                {criteria_chips}
+              </div>
+            </div>
+            """
         )
 
     st.markdown(f'<div class="gl-card-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
 
+
+def render_cost_benefit_chart(recommendations: list[RetrofitRecommendation]) -> None:
+    """Render a Plotly grouped bar chart comparing cost vs annual savings."""
+    if not recommendations:
+        return
+
+    categories = [r.category for r in recommendations]
+    mid_costs = [(r.estimated_cost.min_inr + r.estimated_cost.max_inr) / 2 for r in recommendations]
+    mid_savings = [
+        (r.estimated_annual_savings_inr.min_inr + r.estimated_annual_savings_inr.max_inr) / 2
+        for r in recommendations
+    ]
+    paybacks = [r.payback_years for r in recommendations]
+
+    fig = go.Figure()
+
+    fig.add_trace(
+        go.Bar(
+            name="Implementation Cost (₹)",
+            x=categories,
+            y=mid_costs,
+            marker_color="rgba(223, 112, 112, 0.7)",
+            marker_line_color="rgba(223, 112, 112, 1)",
+            marker_line_width=1,
+            text=[fmt_inr(int(c)) for c in mid_costs],
+            textposition="outside",
+            textfont=dict(size=10, color="#ffb2b2"),
+        )
+    )
+
+    fig.add_trace(
+        go.Bar(
+            name="Annual Savings (₹)",
+            x=categories,
+            y=mid_savings,
+            marker_color="rgba(106, 210, 106, 0.7)",
+            marker_line_color="rgba(106, 210, 106, 1)",
+            marker_line_width=1,
+            text=[fmt_inr(int(s)) for s in mid_savings],
+            textposition="outside",
+            textfont=dict(size=10, color="#a7e6a7"),
+        )
+    )
+
+    fig.update_layout(
+        barmode="group",
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="DM Sans", color="#bcd0bc"),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="right",
+            x=1,
+            font=dict(size=11),
+        ),
+        xaxis=dict(
+            tickfont=dict(size=10),
+            showgrid=False,
+        ),
+        yaxis=dict(
+            showgrid=True,
+            gridcolor="rgba(126, 180, 126, 0.1)",
+            tickfont=dict(size=10),
+        ),
+        margin=dict(l=20, r=20, t=40, b=20),
+        height=350,
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def render_cost_benefit_table(recommendations: list[RetrofitRecommendation]) -> None:
+    """Render a cost-benefit comparison table."""
+    rows = ""
+    for rec in recommendations:
+        mid_cost = (rec.estimated_cost.min_inr + rec.estimated_cost.max_inr) // 2
+        mid_savings = (rec.estimated_annual_savings_inr.min_inr + rec.estimated_annual_savings_inr.max_inr) // 2
+        roi_pct = round((mid_savings / mid_cost * 100), 1) if mid_cost > 0 else 0
+
+        rows += f"""
+        <tr>
+          <td style="font-weight:600;">{esc(rec.category)}</td>
+          <td>{fmt_inr(rec.estimated_cost.min_inr)} – {fmt_inr(rec.estimated_cost.max_inr)}</td>
+          <td>{fmt_inr(rec.estimated_annual_savings_inr.min_inr)} – {fmt_inr(rec.estimated_annual_savings_inr.max_inr)}</td>
+          <td>{rec.payback_years:.1f} yrs</td>
+          <td>{roi_pct}%</td>
+        </tr>"""
+
+    st.markdown(
+        f"""
+        <div style="overflow-x:auto; margin-bottom:14px;">
+        <table style="width:100%; border-collapse:collapse; font-size:0.88rem;">
+        <thead>
+          <tr style="border-bottom:1px solid var(--border); color:var(--muted); text-transform:uppercase; letter-spacing:0.1em; font-size:0.68rem; font-weight:700;">
+            <th style="text-align:left; padding:10px 8px;">Retrofit</th>
+            <th style="text-align:left; padding:10px 8px;">Cost Range (₹)</th>
+            <th style="text-align:left; padding:10px 8px;">Annual Savings (₹)</th>
+            <th style="text-align:left; padding:10px 8px;">Payback</th>
+            <th style="text-align:left; padding:10px 8px;">ROI</th>
+          </tr>
+        </thead>
+        <tbody style="color:var(--muted-strong);">
+          {rows}
+        </tbody>
+        </table>
+        </div>
+        <div class="gl-disclaimer">
+            💡 These are rough indicative estimates for planning purposes. Actual costs depend on local contractors,
+            material availability, building-specific factors, and prevailing market rates in your city.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Page layout
+# ─────────────────────────────────────────────────────────────────────────────
 
 st.markdown(
     """
@@ -872,13 +985,13 @@ st.markdown(
       <h1 class="gl-title">See your building's <em>green future</em></h1>
       <p class="gl-subtitle">
         Upload a facade or rooftop photo, add the city and building type, and GreenLens will translate the image
-        into GRIHA and IGBC-aligned retrofit guidance.
+        into GRIHA and IGBC-aligned retrofit guidance with cost-benefit estimates.
       </p>
       <div class="gl-pills">
-        <span class="gl-pill">Vision analysis</span>
+        <span class="gl-pill">3-stage AI pipeline</span>
+        <span class="gl-pill">GRIHA &amp; IGBC aligned</span>
+        <span class="gl-pill">Cost-benefit analysis</span>
         <span class="gl-pill">India-specific guidance</span>
-        <span class="gl-pill">GRIHA and IGBC aligned</span>
-        <span class="gl-pill">Professional UX</span>
       </div>
     </div>
     """,
@@ -934,13 +1047,14 @@ with right:
     current_image_bytes = uploaded_file.getvalue() if uploaded_file else None
     current_signature = input_signature(current_image_bytes, city, building_type)
 
+    # Invalidate cache if inputs changed
     if "analysis_state" in st.session_state:
         stored_signature = st.session_state["analysis_state"].get("signature")
         if stored_signature != current_signature:
             del st.session_state["analysis_state"]
 
     error_message = None
-    parsed_result: dict[str, Any] | None = None
+    pipeline_result: PipelineResult | None = None
 
     if analyze_clicked:
         if not uploaded_file or not city.strip():
@@ -951,44 +1065,54 @@ with right:
             try:
                 analysis_cache = st.session_state.setdefault("analysis_cache", {})
                 if current_signature in analysis_cache:
-                    parsed_result = analysis_cache[current_signature]
+                    pipeline_result = analysis_cache[current_signature]
                 else:
-                    parsed_result = analyze_building(
+                    progress_container = st.empty()
+                    pipeline_result = run_pipeline(
                         image_bytes=current_image_bytes,
                         mime_type=uploaded_file.type or "image/jpeg",
                         city=city.strip(),
                         building_type=building_type,
+                        progress_container=progress_container,
                     )
-                    analysis_cache[current_signature] = parsed_result
+                    progress_container.empty()
+                    analysis_cache[current_signature] = pipeline_result
 
                 st.session_state["analysis_state"] = {
                     "signature": current_signature,
-                    "result": parsed_result,
+                    "result": pipeline_result,
                 }
                 st.session_state.pop("analysis_error", None)
             except Exception as exc:
-                error_message = (
-                    "The analysis could not be completed right now. "
-                    "Please try again with a clearer image."
-                )
+                error_message = classify_error(exc)
                 st.session_state.pop("analysis_state", None)
                 st.session_state["analysis_error"] = str(exc)
     elif "analysis_state" in st.session_state:
-        parsed_result = st.session_state["analysis_state"].get("result")
+        pipeline_result = st.session_state["analysis_state"].get("result")
 
+    # ── Error display ────────────────────────────────────────────────────
     if error_message:
         st.markdown(f'<div class="gl-error">{esc(error_message)}</div>', unsafe_allow_html=True)
         debug_error = st.session_state.get("analysis_error")
         if debug_error:
             with st.expander("Technical details"):
                 st.code(debug_error)
-    elif parsed_result:
-        analysis = parsed_result["building_analysis"]
-        recommendations = parsed_result["retrofit_recommendations"]
-        score = coerce_int(analysis.get("green_potential_score"))
-        high_count = sum(1 for item in recommendations if clean_text(item.get("priority"), default="Low").title() == "High")
-        avg_saving = round(mean([coerce_int(item.get("estimated_energy_saving_percent")) for item in recommendations]), 1) if recommendations else 0
 
+    # ── Results display ──────────────────────────────────────────────────
+    elif pipeline_result:
+        analysis = pipeline_result.building_analysis
+        standards = pipeline_result.standards_match
+        recs_output = pipeline_result.recommender_output
+        recommendations = recs_output.recommendations
+        score = analysis.green_potential_score
+        high_count = sum(1 for r in recommendations if r.priority == "High")
+        avg_saving = (
+            round(mean([r.estimated_energy_saving_percent for r in recommendations]), 1)
+            if recommendations
+            else 0
+        )
+
+        # Score card
         st.markdown(
             f"""
             <div class="gl-score">
@@ -1005,22 +1129,28 @@ with right:
             unsafe_allow_html=True,
         )
 
+        # Metrics row
         metrics = st.columns(4)
         metrics[0].metric("Recommendations", len(recommendations))
         metrics[1].metric("High priority", high_count)
         metrics[2].metric("Average saving", f"{avg_saving}%")
         metrics[3].metric("Location", city.strip() or "N/A")
 
+        # Building analysis details
         st.markdown('<div style="height: 12px;"></div>', unsafe_allow_html=True)
         st.markdown('<div class="gl-section">Building analysis</div>', unsafe_allow_html=True)
         detail_cols = st.columns(2, gap="small")
-        render_detail("Roof type", analysis["roof_type"], detail_cols[0])
-        render_detail("Facade material", analysis["facade_material"], detail_cols[1])
+        render_detail("Roof type", analysis.roof_type, detail_cols[0])
+        render_detail("Facade material", analysis.facade_material, detail_cols[1])
         detail_cols_2 = st.columns(2, gap="small")
-        render_detail("Estimated orientation", analysis["estimated_orientation"], detail_cols_2[0])
-        render_detail("Building type", building_type, detail_cols_2[1])
+        render_detail("Estimated orientation", analysis.estimated_orientation, detail_cols_2[0])
+        render_detail("Climate zone", analysis.climate_zone, detail_cols_2[1])
+        detail_cols_3 = st.columns(2, gap="small")
+        render_detail("Building age", analysis.building_age_estimate, detail_cols_3[0])
+        render_detail("Building type", building_type, detail_cols_3[1])
 
-        issues = analysis.get("visible_issues", [])
+        # Visible issues
+        issues = analysis.visible_issues
         if issues:
             st.markdown('<div style="height: 14px;"></div>', unsafe_allow_html=True)
             issues_html = "".join(
@@ -1037,27 +1167,49 @@ with right:
                 unsafe_allow_html=True,
             )
 
+        # Executive summary
         st.markdown('<div class="gl-section">Executive summary</div>', unsafe_allow_html=True)
-        st.markdown(f'<div class="gl-summary">{esc(parsed_result["summary"])}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="gl-summary">{esc(recs_output.summary)}</div>', unsafe_allow_html=True)
 
+        # Retrofit recommendations
         st.markdown('<div class="gl-section">Retrofit recommendations</div>', unsafe_allow_html=True)
         if recommendations:
             render_recommendation_grid(recommendations)
         else:
             st.markdown(
-                '<div class="gl-note">No recommendations were returned by the model. Please run the analysis again with a sharper photo.</div>',
+                '<div class="gl-note">No recommendations were returned. Please try again with a clearer photo.</div>',
                 unsafe_allow_html=True,
             )
 
+        # Cost-benefit analysis
+        if recommendations:
+            st.markdown('<div class="gl-section">Cost-benefit analysis</div>', unsafe_allow_html=True)
+            render_cost_benefit_chart(recommendations)
+            render_cost_benefit_table(recommendations)
+
+        # Standards referenced (expandable)
+        with st.expander("📋 Standards referenced (GRIHA/IGBC gap analysis)"):
+            for criterion in standards.matched_criteria:
+                relevance_bar = "█" * criterion.relevance_score + "░" * (10 - criterion.relevance_score)
+                st.markdown(
+                    f"**{criterion.standard} — {criterion.criterion_id}: {criterion.criterion_name}**  \n"
+                    f"Relevance: `{relevance_bar}` ({criterion.relevance_score}/10)  \n"
+                    f"{criterion.gap_description}"
+                )
+                st.markdown("---")
+
+        # Climate considerations
         st.markdown(
             f"""
             <div class="gl-climate">
               <div class="gl-climate-label">Climate considerations for {esc(city.strip())}</div>
-              <p class="gl-climate-text">{esc(parsed_result["climate_considerations"])}</p>
+              <p class="gl-climate-text">{esc(recs_output.climate_considerations)}</p>
             </div>
             """,
             unsafe_allow_html=True,
         )
+
+    # ── Empty state ──────────────────────────────────────────────────────
     else:
         st.markdown(
             """
@@ -1067,7 +1219,7 @@ with right:
                 <h2 class="gl-empty-title">Ready when you are</h2>
                 <p class="gl-empty-copy">
                   Add a building photo, tell us the city, pick the building type, and we will generate a
-                  polished retrofit brief that reads like a real consultant's first pass.
+                  polished retrofit brief with GRIHA/IGBC standards alignment and cost-benefit analysis.
                 </p>
                 <div class="gl-hero-chiprow">
                   <span class="gl-pill">Upload photo</span>
