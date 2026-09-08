@@ -810,12 +810,10 @@ def run_pipeline(
 def render_detail(label: str, value: Any, column) -> None:
     with column:
         st.markdown(
-            f"""
-            <div class="gl-info-card">
-              <div class="gl-info-label">{esc(label)}</div>
-              <div class="gl-info-value">{esc(value)}</div>
-            </div>
-            """,
+            f'<div class="gl-info-card">'
+            f'<div class="gl-info-label">{esc(label)}</div>'
+            f'<div class="gl-info-value">{esc(value)}</div>'
+            f'</div>',
             unsafe_allow_html=True,
         )
 
@@ -828,32 +826,33 @@ def render_recommendation_grid(recommendations: list[RetrofitRecommendation]) ->
         badge_class = {"High": "badge-high", "Medium": "badge-medium", "Low": "badge-low"}.get(priority, "badge-low")
 
         # Build criteria chips
-        criteria_chips = ""
-        for c in rec.griha_criteria:
-            criteria_chips += f'<span class="gl-chip"><b>GRIHA</b> {esc(c)}</span>'
-        for c in rec.igbc_credits:
-            criteria_chips += f'<span class="gl-chip"><b>IGBC</b> {esc(c)}</span>'
-
-        cards.append(
-            f"""
-            <div class="gl-card {card_class}">
-              <div class="gl-card-top">
-                <div class="gl-card-cat">{esc(rec.category)}</div>
-                <div class="gl-badge {badge_class}">{esc(priority)} Priority</div>
-              </div>
-              <div class="gl-card-text">{esc(rec.recommendation)}</div>
-              <div class="gl-chiprow">
-                <span class="gl-chip">Saving <b>~{rec.estimated_energy_saving_percent}%</b></span>
-                <span class="gl-chip">Effort <b>{esc(rec.implementation_difficulty)}</b></span>
-                <span class="gl-chip">Cost <b>{fmt_inr(rec.estimated_cost.min_inr)}–{fmt_inr(rec.estimated_cost.max_inr)}</b></span>
-                <span class="gl-chip">Payback <b>{rec.payback_years:.1f} yrs</b></span>
-              </div>
-              <div class="gl-chiprow" style="margin-top: 8px;">
-                {criteria_chips}
-              </div>
-            </div>
-            """
+        criteria_chips = "".join(
+            [f'<span class="gl-chip"><b>GRIHA</b> {esc(c)}</span>' for c in rec.griha_criteria]
+            + [f'<span class="gl-chip"><b>IGBC</b> {esc(c)}</span>' for c in rec.igbc_credits]
         )
+        chiprow_html = (
+            f'<div class="gl-chiprow" style="margin-top: 8px;">{criteria_chips}</div>'
+            if criteria_chips
+            else ""
+        )
+
+        card_html = (
+            f'<div class="gl-card {card_class}">'
+            f'<div class="gl-card-top">'
+            f'<div class="gl-card-cat">{esc(rec.category)}</div>'
+            f'<div class="gl-badge {badge_class}">{esc(priority)} Priority</div>'
+            f'</div>'
+            f'<div class="gl-card-text">{esc(rec.recommendation)}</div>'
+            f'<div class="gl-chiprow">'
+            f'<span class="gl-chip">Saving <b>~{rec.estimated_energy_saving_percent}%</b></span>'
+            f'<span class="gl-chip">Effort <b>{esc(rec.implementation_difficulty)}</b></span>'
+            f'<span class="gl-chip">Cost <b>{fmt_inr(rec.estimated_cost.min_inr)}–{fmt_inr(rec.estimated_cost.max_inr)}</b></span>'
+            f'<span class="gl-chip">Payback <b>{rec.payback_years:.1f} yrs</b></span>'
+            f'</div>'
+            f'{chiprow_html}'
+            f'</div>'
+        )
+        cards.append(card_html)
 
     st.markdown(f'<div class="gl-card-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
 
@@ -931,47 +930,45 @@ def render_cost_benefit_chart(recommendations: list[RetrofitRecommendation]) -> 
 
 
 def render_cost_benefit_table(recommendations: list[RetrofitRecommendation]) -> None:
-    """Render a cost-benefit comparison table."""
-    rows = ""
+    """Render a cost-benefit comparison table with distinct rows."""
+    rows = []
     for rec in recommendations:
         mid_cost = (rec.estimated_cost.min_inr + rec.estimated_cost.max_inr) // 2
         mid_savings = (rec.estimated_annual_savings_inr.min_inr + rec.estimated_annual_savings_inr.max_inr) // 2
         roi_pct = round((mid_savings / mid_cost * 100), 1) if mid_cost > 0 else 0
 
-        rows += f"""
-        <tr>
-          <td style="font-weight:600;">{esc(rec.category)}</td>
-          <td>{fmt_inr(rec.estimated_cost.min_inr)} – {fmt_inr(rec.estimated_cost.max_inr)}</td>
-          <td>{fmt_inr(rec.estimated_annual_savings_inr.min_inr)} – {fmt_inr(rec.estimated_annual_savings_inr.max_inr)}</td>
-          <td>{rec.payback_years:.1f} yrs</td>
-          <td>{roi_pct}%</td>
-        </tr>"""
+        rows.append(
+            f'<tr>'
+            f'<td style="font-weight:600;">{esc(rec.category)}</td>'
+            f'<td>{fmt_inr(rec.estimated_cost.min_inr)} – {fmt_inr(rec.estimated_cost.max_inr)}</td>'
+            f'<td>{fmt_inr(rec.estimated_annual_savings_inr.min_inr)} – {fmt_inr(rec.estimated_annual_savings_inr.max_inr)}</td>'
+            f'<td>{rec.payback_years:.1f} yrs</td>'
+            f'<td>{roi_pct}%</td>'
+            f'</tr>'
+        )
 
-    st.markdown(
-        f"""
-        <div style="overflow-x:auto; margin-bottom:14px;">
-        <table style="width:100%; border-collapse:collapse; font-size:0.88rem;">
-        <thead>
-          <tr style="border-bottom:1px solid var(--border); color:var(--muted); text-transform:uppercase; letter-spacing:0.1em; font-size:0.68rem; font-weight:700;">
-            <th style="text-align:left; padding:10px 8px;">Retrofit</th>
-            <th style="text-align:left; padding:10px 8px;">Cost Range (₹)</th>
-            <th style="text-align:left; padding:10px 8px;">Annual Savings (₹)</th>
-            <th style="text-align:left; padding:10px 8px;">Payback</th>
-            <th style="text-align:left; padding:10px 8px;">ROI</th>
-          </tr>
-        </thead>
-        <tbody style="color:var(--muted-strong);">
-          {rows}
-        </tbody>
-        </table>
-        </div>
-        <div class="gl-disclaimer">
-            💡 These are rough indicative estimates for planning purposes. Actual costs depend on local contractors,
-            material availability, building-specific factors, and prevailing market rates in your city.
-        </div>
-        """,
-        unsafe_allow_html=True,
+    table_html = (
+        '<div style="overflow-x:auto; margin-bottom:14px;">'
+        '<table style="width:100%; border-collapse:collapse; font-size:0.88rem;">'
+        '<thead>'
+        '<tr style="border-bottom:1px solid var(--border); color:var(--muted); text-transform:uppercase; letter-spacing:0.1em; font-size:0.68rem; font-weight:700;">'
+        '<th style="text-align:left; padding:10px 8px;">Retrofit</th>'
+        '<th style="text-align:left; padding:10px 8px;">Cost Range (₹)</th>'
+        '<th style="text-align:left; padding:10px 8px;">Annual Savings (₹)</th>'
+        '<th style="text-align:left; padding:10px 8px;">Payback</th>'
+        '<th style="text-align:left; padding:10px 8px;">ROI</th>'
+        '</tr>'
+        '</thead>'
+        f'<tbody style="color:var(--muted-strong);">{"".join(rows)}</tbody>'
+        '</table>'
+        '</div>'
+        '<div class="gl-disclaimer">'
+        '💡 These are rough indicative estimates for planning purposes. Actual costs depend on local contractors, '
+        'material availability, building-specific factors, and prevailing market rates in your city.'
+        '</div>'
     )
+    st.markdown(table_html, unsafe_allow_html=True)
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -979,22 +976,20 @@ def render_cost_benefit_table(recommendations: list[RetrofitRecommendation]) -> 
 # ─────────────────────────────────────────────────────────────────────────────
 
 st.markdown(
-    """
-    <div class="gl-hero">
-      <div class="gl-eyebrow">Green Building Intelligence</div>
-      <h1 class="gl-title">See your building's <em>green future</em></h1>
-      <p class="gl-subtitle">
-        Upload a facade or rooftop photo, add the city and building type, and GreenLens will translate the image
-        into GRIHA and IGBC-aligned retrofit guidance with cost-benefit estimates.
-      </p>
-      <div class="gl-pills">
-        <span class="gl-pill">3-stage AI pipeline</span>
-        <span class="gl-pill">GRIHA &amp; IGBC aligned</span>
-        <span class="gl-pill">Cost-benefit analysis</span>
-        <span class="gl-pill">India-specific guidance</span>
-      </div>
-    </div>
-    """,
+    '<div class="gl-hero">'
+    '<div class="gl-eyebrow">Green Building Intelligence</div>'
+    '<h1 class="gl-title">See your building\'s <em>green future</em></h1>'
+    '<p class="gl-subtitle">'
+    'Upload a facade or rooftop photo, add the city and building type, and GreenLens will translate the image '
+    'into GRIHA and IGBC-aligned retrofit guidance with cost-benefit estimates.'
+    '</p>'
+    '<div class="gl-pills">'
+    '<span class="gl-pill">3-stage AI pipeline</span>'
+    '<span class="gl-pill">GRIHA &amp; IGBC aligned</span>'
+    '<span class="gl-pill">Cost-benefit analysis</span>'
+    '<span class="gl-pill">India-specific guidance</span>'
+    '</div>'
+    '</div>',
     unsafe_allow_html=True,
 )
 
@@ -1114,18 +1109,16 @@ with right:
 
         # Score card
         st.markdown(
-            f"""
-            <div class="gl-score">
-              <div class="gl-score-label">Green potential score</div>
-              <div class="gl-score-row">
-                <div class="gl-score-value">{score}</div>
-                <div class="gl-score-max">/ 100</div>
-              </div>
-              <div class="gl-score-bar">
-                <div class="gl-score-fill" style="width: {score}%"></div>
-              </div>
-            </div>
-            """,
+            f'<div class="gl-score">'
+            f'<div class="gl-score-label">Green potential score</div>'
+            f'<div class="gl-score-row">'
+            f'<div class="gl-score-value">{score}</div>'
+            f'<div class="gl-score-max">/ 100</div>'
+            f'</div>'
+            f'<div class="gl-score-bar">'
+            f'<div class="gl-score-fill" style="width: {score}%"></div>'
+            f'</div>'
+            f'</div>',
             unsafe_allow_html=True,
         )
 
@@ -1158,12 +1151,10 @@ with right:
                 for issue in issues
             )
             st.markdown(
-                f"""
-                <div class="gl-issues">
-                  <div class="gl-issues-title">Visible issues</div>
-                  {issues_html}
-                </div>
-                """,
+                f'<div class="gl-issues">'
+                f'<div class="gl-issues-title">Visible issues</div>'
+                f'{issues_html}'
+                f'</div>',
                 unsafe_allow_html=True,
             )
 
@@ -1200,35 +1191,31 @@ with right:
 
         # Climate considerations
         st.markdown(
-            f"""
-            <div class="gl-climate">
-              <div class="gl-climate-label">Climate considerations for {esc(city.strip())}</div>
-              <p class="gl-climate-text">{esc(recs_output.climate_considerations)}</p>
-            </div>
-            """,
+            f'<div class="gl-climate">'
+            f'<div class="gl-climate-label">Climate considerations for {esc(city.strip())}</div>'
+            f'<p class="gl-climate-text">{esc(recs_output.climate_considerations)}</p>'
+            f'</div>',
             unsafe_allow_html=True,
         )
 
     # ── Empty state ──────────────────────────────────────────────────────
     else:
         st.markdown(
-            """
-            <div class="gl-empty">
-              <div class="gl-empty-inner">
-                <div class="gl-empty-icon">🌿</div>
-                <h2 class="gl-empty-title">Ready when you are</h2>
-                <p class="gl-empty-copy">
-                  Add a building photo, tell us the city, pick the building type, and we will generate a
-                  polished retrofit brief with GRIHA/IGBC standards alignment and cost-benefit analysis.
-                </p>
-                <div class="gl-hero-chiprow">
-                  <span class="gl-pill">Upload photo</span>
-                  <span class="gl-pill">Set city</span>
-                  <span class="gl-pill">Run analysis</span>
-                </div>
-              </div>
-            </div>
-            """,
+            '<div class="gl-empty">'
+            '<div class="gl-empty-inner">'
+            '<div class="gl-empty-icon">🌿</div>'
+            '<h2 class="gl-empty-title">Ready when you are</h2>'
+            '<p class="gl-empty-copy">'
+            'Add a building photo, tell us the city, pick the building type, and we will generate a '
+            'polished retrofit brief with GRIHA/IGBC standards alignment and cost-benefit analysis.'
+            '</p>'
+            '<div class="gl-hero-chiprow">'
+            '<span class="gl-pill">Upload photo</span>'
+            '<span class="gl-pill">Set city</span>'
+            '<span class="gl-pill">Run analysis</span>'
+            '</div>'
+            '</div>'
+            '</div>',
             unsafe_allow_html=True,
         )
 

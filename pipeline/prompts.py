@@ -276,13 +276,20 @@ cost and savings estimates in Indian Rupees (₹ / INR).
   use (0-100).
 - Provide a climate_considerations paragraph specific to {city}'s climate zone
   (reference the climate_zone from the Stage 1 analysis).
-- Write a 2-3 sentence executive summary.
+- CRITICAL ON CATEGORY NAMING: Every recommendation MUST have a UNIQUE, specific category label.
+  Do NOT use a generic "Insulation" or "Solar" label if there are multiple interventions.
+  Always distinguish what is being upgraded:
+  - Use "Roof Insulation" (under-deck/over-deck insulation) vs "Wall Insulation" (external/cavity wall insulation) vs "Window & Glazing Retrofit" (double glazing, solar control films)
+  - Use "Rooftop Solar PV" (electricity) vs "Solar Water Heating" (thermal)
+  - Use "LED Lighting Retrofit" vs "Lighting Controls & Daylight Sensors"
+  - Use "Rainwater Harvesting" vs "Low-Flow Water Fixtures" vs "Wastewater Treatment & Reuse"
+  Every recommendation row MUST be uniquely and descriptively labeled so they appear as distinct options in tables and charts.
 
 Return ONLY valid JSON matching this schema. No markdown, no extra text.
 {{
   "recommendations": [
     {{
-      "category": "Solar | Green Roof | Insulation | Rainwater | Ventilation | Lighting | Water Efficiency | Materials",
+      "category": "e.g. Roof Insulation | Wall Insulation | Window & Glazing Retrofit | Rooftop Solar PV | Solar Water Heating | Cool Roof / Green Roof | Rainwater Harvesting | HVAC Optimization | Natural Ventilation | LED Lighting Retrofit | Low-Flow Water Fixtures | Sustainable Materials",
       "recommendation": "specific actionable advice",
       "griha_criteria": ["Criterion X: Name"],
       "igbc_credits": ["XX Credit Y: Name"],

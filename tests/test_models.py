@@ -209,6 +209,57 @@ def test_recommender_output_valid():
     assert output.summary != ""
 
 
+def test_recommender_output_disambiguates_duplicate_insulation():
+    rec_roof = _make_recommendation(
+        category="Insulation",
+        recommendation="Apply 50mm under-deck PUF roof insulation on the exposed terrace slab.",
+    )
+    rec_wall = _make_recommendation(
+        category="Insulation",
+        recommendation="Install external wall rockwool insulation with fiberglass mesh on south and west facades.",
+    )
+    output = RecommenderOutput(
+        recommendations=[rec_roof, rec_wall],
+        climate_considerations="Hot-dry climate.",
+        summary="Building envelope upgrades.",
+    )
+    categories = [r.category for r in output.recommendations]
+    assert categories == ["Roof Insulation", "Wall Insulation"]
+    assert len(set(categories)) == 2
+
+
+def test_recommender_output_disambiguates_identical_categories():
+    rec1 = _make_recommendation(
+        category="Solar",
+        recommendation="Install 20kW rooftop solar photovoltaic system.",
+    )
+    rec2 = _make_recommendation(
+        category="Solar",
+        recommendation="Install solar thermal hot water system with evacuated tubes.",
+    )
+    output = RecommenderOutput(
+        recommendations=[rec1, rec2],
+        climate_considerations="Solar potential.",
+        summary="Solar upgrades.",
+    )
+    categories = [r.category for r in output.recommendations]
+    assert categories == ["Rooftop Solar PV", "Solar Water Heating"]
+    assert len(set(categories)) == 2
+
+
+def test_recommender_output_guarantees_unique_labels():
+    rec1 = _make_recommendation(category="Custom Upgrade", recommendation="Upgrade unit 1")
+    rec2 = _make_recommendation(category="Custom Upgrade", recommendation="Upgrade unit 2")
+    output = RecommenderOutput(
+        recommendations=[rec1, rec2],
+        climate_considerations="Considerations.",
+        summary="Summary.",
+    )
+    categories = [r.category for r in output.recommendations]
+    assert len(set(categories)) == 2
+    assert "Custom Upgrade (Phase 1)" in categories
+    assert "Custom Upgrade (Phase 2)" in categories
+
 def test_recommender_output_empty_recommendations():
     with pytest.raises(ValidationError, match="At least 1"):
         RecommenderOutput(

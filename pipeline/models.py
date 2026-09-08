@@ -84,9 +84,63 @@ class RecommenderOutput(BaseModel):
 
     @field_validator("recommendations")
     @classmethod
-    def check_min_recommendations(cls, v: list[RetrofitRecommendation]) -> list[RetrofitRecommendation]:
+    def check_and_disambiguate_recommendations(
+        cls, v: list[RetrofitRecommendation]
+    ) -> list[RetrofitRecommendation]:
         if len(v) < 1:
             raise ValueError("At least 1 recommendation is required.")
+
+        # First pass: refine generic categories (e.g. Insulation -> Roof Insulation vs Wall Insulation)
+        for rec in v:
+            cat = rec.category.strip()
+            text = (
+                rec.recommendation
+                + " "
+                + " ".join(rec.griha_criteria)
+                + " "
+                + " ".join(rec.igbc_credits)
+            ).lower()
+
+            if cat.lower() in ("insulation", "thermal insulation"):
+                if any(w in text for w in ("roof", "deck", "slab", "terrace", "ceiling", "over-deck", "under-deck")):
+                    cat = "Roof Insulation"
+                elif any(w in text for w in ("wall", "facade", "envelope", "cavity", "plaster")):
+                    cat = "Wall Insulation"
+                elif any(w in text for w in ("window", "glaz", "glass", "fenestration", "film")):
+                    cat = "Window & Glazing Retrofit"
+                elif any(w in text for w in ("pipe", "duct", "chiller", "hvac")):
+                    cat = "HVAC & Pipe Insulation"
+            elif cat.lower() in ("solar", "solar energy"):
+                if any(w in text for w in ("water", "thermal", "heating", "hot water", "geyser")):
+                    cat = "Solar Water Heating"
+                elif any(w in text for w in ("pv", "photovoltaic", "electricity", "panel", "kw", "inverter")):
+                    cat = "Rooftop Solar PV"
+            elif cat.lower() in ("lighting",):
+                if any(w in text for w in ("sensor", "occupancy", "daylight", "dimming", "control", "timer")):
+                    cat = "Lighting Controls & Sensors"
+                elif any(w in text for w in ("led", "luminaire", "lamp", "fixture", "bulb")):
+                    cat = "LED Lighting Retrofit"
+            elif cat.lower() in ("water", "water efficiency"):
+                if any(w in text for w in ("rain", "harvest", "catchment", "runoff", "recharge", "storage tank")):
+                    cat = "Rainwater Harvesting"
+                elif any(w in text for w in ("stp", "treatment", "greywater", "blackwater", "sewage", "recycle")):
+                    cat = "Wastewater Treatment & Reuse"
+                elif any(w in text for w in ("fixture", "aerator", "tap", "faucet", "toilet", "urinal", "flush")):
+                    cat = "Low-Flow Water Fixtures"
+
+            rec.category = cat
+
+        # Second pass: ensure every category label is strictly unique
+        category_counts: dict[str, int] = {}
+        for rec in v:
+            category_counts[rec.category] = category_counts.get(rec.category, 0) + 1
+
+        seen_instances: dict[str, int] = {}
+        for rec in v:
+            if category_counts[rec.category] > 1:
+                seen_instances[rec.category] = seen_instances.get(rec.category, 0) + 1
+                rec.category = f"{rec.category} (Phase {seen_instances[rec.category]})"
+
         return v
 
 
